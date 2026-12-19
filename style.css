@@ -1,0 +1,71 @@
+
+/* Main application background */
+.stApp {
+    background: #f5f7fb;
+    color: #1e293b;
+}
+
+/* Main title */
+h1 {
+    color: #172554;
+    font-weight: 800;
+}
+
+/* Section headings */
+h2, h3 {
+    color: #1e3a8a;
+    font-weight: 700;
+}
+
+/* Buttons */
+.stButton > button {
+    background: #2563eb;
+    color: white;
+    border: none;
+    border-radius: 10px;
+    padding: 10px 22px;
+    font-weight: 600;
+    transition: 0.3s;
+}
+
+.stButton > button:hover {
+    background: #1d4ed8;
+    color: white;
+    border: none;
+}
+
+/* File uploader */
+[data-testid="stFileUploader"] {
+    background: white;
+    border: 1px dashed #93c5fd;
+    border-radius: 12px;
+    padding: 15px;
+}
+
+/* Chat messages */
+[data-testid="stChatMessage"] {
+    background: white;
+    border-radius: 12px;
+    padding: 14px;
+    border: 1px solid #e2e8f0;
+    margin-bottom: 10px;
+}
+
+/* Radio buttons */
+.stRadio {
+    background: white;
+    padding: 15px;
+    border-radius: 12px;
+}
+
+/* Download buttons */
+.stDownloadButton > button {
+    background: #059669;
+    color: white;
+    border-radius: 10px;
+}
+
+/* Dividers */
+hr {
+    border-color: #dbeafe;
+}
