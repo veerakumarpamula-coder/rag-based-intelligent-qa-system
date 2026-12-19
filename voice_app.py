@@ -1,61 +1,32 @@
 
-
 import streamlit as st
+import logging
 import asyncio
-
-from modules.voice_assistant import (
-    transcribe_voice,
-    generate_voice_response
-)
-
-from modules.embeddings import (
-    model,
-    create_embeddings
-)
-
-from modules.retriever import (
-    retrieve_context,
-    create_vector_store
-)
-
-from modules.answer_generator import (
-    generate_answer,
-    generate_general_answer
-)
-
+from modules.embeddings import model, create_embeddings
+from modules.retriever import create_vector_store, retrieve_context
 from modules.pdf_processor import extract_text_from_pdf
-from modules.text_chunker import split_text
+from modules.text_chunker import chunk_text
+from modules.answer_generator import generate_answer
+from modules.voice_assistant import transcribe_voice, generate_voice_response
 
-
-# ---------------------------------
-# PAGE CONFIGURATION
-# ---------------------------------
+# Logging: technical details stay in server logs
+logging.basicConfig(level=logging.ERROR)
 
 st.set_page_config(
-    page_title="Intelligent AI Assistant",
+    page_title="Nexora AI",
     page_icon="🤖",
     layout="wide"
 )
 
-st.title("🤖 Intelligent AI Document Assistant")
+st.title("🤖 Nexora AI")
+st.caption("AI-Powered Multimodal Knowledge Retrieval and Response System")
 
-st.write(
-    "Upload PDFs, ask questions using text or voice, "
-    "and receive AI-powered answers."
-)
-
-
-# ---------------------------------
-# SESSION STATE
-# ---------------------------------
-
+# Session state
 defaults = {
-    "voice_history": [],
-    "chunks": [],
-    "index": None,
-    "latest_question": "",
-    "latest_answer": "",
-    "audio_answer": None
+    "messages": [],
+    "vector_store": None,
+    "pdf_uploaded": False,
+    "document_text": ""
 }
 
 for key, value in defaults.items():
@@ -63,274 +34,203 @@ for key, value in defaults.items():
         st.session_state[key] = value
 
 
-# ---------------------------------
-# PDF UPLOAD
-# ---------------------------------
-
-st.header("📄 Upload Your Documents")
-
-uploaded_files = st.file_uploader(
-    "Choose PDF documents",
-    type=["pdf"],
-    accept_multiple_files=True
-)
-
-if st.button("📚 Process PDF Documents"):
-
-    if not uploaded_files:
-        st.warning("Please upload at least one PDF.")
-
-    else:
-        try:
-            with st.spinner("Processing your documents..."):
-
-                all_pages = []
-
-                for pdf in uploaded_files:
-                    all_pages.extend(
-                        extract_text_from_pdf(pdf)
-                    )
-
-                chunks = split_text(all_pages)
-
-                if chunks:
-                    embeddings = create_embeddings(chunks)
-
-                    index, chunks = create_vector_store(
-                        embeddings,
-                        chunks
-                    )
-
-                    st.session_state.index = index
-                    st.session_state.chunks = chunks
-
-                    st.success(
-                        "PDF documents processed successfully!"
-                    )
-
-                else:
-                    st.warning(
-                        "No readable text found in the PDF."
-                    )
-
-        except Exception as error:
-            st.error(f"PDF processing error: {error}")
+def show_friendly_error(message):
+    st.error(message)
 
 
-st.divider()
+# Sidebar: PDF upload
+with st.sidebar:
+    st.header("📄 Knowledge Base")
+
+    uploaded_file = st.file_uploader(
+        "Upload a PDF document",
+        type=["pdf"]
+    )
+
+    if uploaded_file is not None:
+        if st.button("Process PDF", use_container_width=True):
+            try:
+                with st.spinner("Processing your document..."):
+                    text = extract_text_from_pdf(uploaded_file)
+
+                    if not text or not text.strip():
+                        show_friendly_error(
+                            "No readable text was found in this PDF."
+                        )
+                    else:
+                        chunks = chunk_text(text)
+                        embeddings = create_embeddings(chunks)
+                        st.session_state.vector_store = create_vector_store(
+                            chunks, embeddings
+                        )
+                        st.session_state.document_text = text
+                        st.session_state.pdf_uploaded = True
+
+                        st.success("PDF processed successfully!")
+
+            except Exception:
+                logging.exception("PDF processing failed")
+                show_friendly_error(
+                    "We couldn't process your PDF. Please try another file."
+                )
+
+    if st.session_state.pdf_uploaded:
+        st.success("Knowledge base is ready")
 
 
-# ---------------------------------
-# LANGUAGE SELECTION
-# ---------------------------------
-
-st.header("🌐 Answer Language")
-
+# Language selection
 language = st.selectbox(
-    "Choose the language for spoken answers",
+    "Choose your language",
     ["English", "Telugu"]
 )
 
-language_code = (
-    "en" if language == "English" else "te"
-)
+language_code = "en" if language == "English" else "te"
 
-
-# ---------------------------------
-# COMMON AI ANSWER FUNCTION
-# ---------------------------------
 
 def get_ai_answer(question):
-
-    if (
-        st.session_state.index is not None
-        and st.session_state.chunks
-    ):
-
-        contexts = retrieve_context(
+    if st.session_state.vector_store is not None:
+        context = retrieve_context(
             question,
-            model,
-            st.session_state.index,
-            st.session_state.chunks
+            st.session_state.vector_store
         )
-
-        context = "\n\n".join(
-            item["text"] for item in contexts
-        )
-
         return generate_answer(question, context)
 
-    return generate_general_answer(question)
+    return generate_answer(question, "")
 
 
 def save_answer(question, answer):
-
-    st.session_state.latest_question = question
-    st.session_state.latest_answer = answer
-    st.session_state.audio_answer = None
-
-    st.session_state.voice_history.append({
-        "question": question,
-        "answer": answer
-    })
+    st.session_state.messages.append(
+        {"role": "user", "content": question}
+    )
+    st.session_state.messages.append(
+        {"role": "assistant", "content": answer}
+    )
 
 
-# ---------------------------------
-# TEXT AND VOICE INPUT
-# ---------------------------------
-
-st.header("💬 Ask Your Question")
-
-text_tab, voice_tab = st.tabs([
-    "⌨️ Ask with Text",
-    "🎤 Ask with Voice"
-])
+# Main interface
+text_tab, voice_tab, history_tab = st.tabs(
+    ["💬 Text Chat", "🎤 Voice Assistant", "📚 Chat History"]
+)
 
 
-# TEXT INPUT
-
+# Text chat
 with text_tab:
+    st.subheader("Ask Nexora AI")
 
-    text_question = st.text_area(
-        "Type your question here",
-        placeholder="Example: What is Python?",
-        height=120
+    question = st.text_area(
+        "Enter your question",
+        placeholder="Ask anything about your PDF or any general topic..."
     )
 
-    if st.button("🚀 Generate Text Answer"):
-
-        if not text_question.strip():
-
+    if st.button("Generate Answer", type="primary"):
+        if not question.strip():
             st.warning("Please enter a question.")
-
         else:
-
             try:
-                with st.spinner("AI is generating your answer..."):
+                with st.spinner("Generating your answer..."):
+                    answer = get_ai_answer(question)
 
-                    answer = get_ai_answer(
-                        text_question.strip()
-                    )
-
-                    save_answer(
-                        text_question.strip(),
-                        answer
-                    )
-
-                st.success("Answer generated successfully!")
-
-            except Exception as error:
-                st.error(f"Answer generation error: {error}")
-
-
-# VOICE INPUT
-
-with voice_tab:
-
-    st.write("Record your question in English or Telugu.")
-
-    audio_question = st.audio_input(
-        "🎙️ Record your question"
-    )
-
-    if st.button("🎤 Ask with Voice"):
-
-        if audio_question is None:
-
-            st.warning("Please record your question first.")
-
-        else:
-
-            try:
-                with st.spinner("Understanding your voice..."):
-
-                    question = transcribe_voice(
-                        audio_question
-                    ).strip()
-
-                if not question:
-                    st.warning("Could not recognize your question.")
-
+                if answer:
+                    st.markdown("### Answer")
+                    st.write(answer)
+                    save_answer(question, answer)
                 else:
-
-                    st.success("Your voice was recognized!")
-
-                    st.write("**Recognized question:**")
-                    st.info(question)
-
-                    with st.spinner("Generating AI answer..."):
-
-                        answer = get_ai_answer(question)
-
-                        save_answer(question, answer)
-
-                    st.success("AI answer generated successfully!")
-
-            except Exception as error:
-                st.error(f"Voice processing error: {error}")
-
-
-# ---------------------------------
-# DISPLAY AI ANSWER
-# ---------------------------------
-
-if st.session_state.latest_answer:
-
-    st.divider()
-
-    st.header("🤖 AI Answer")
-
-    st.write("**Your question:**")
-    st.info(st.session_state.latest_question)
-
-    st.write("**AI Response:**")
-    st.markdown(st.session_state.latest_answer)
-
-    # SPEAK ANSWER
-
-    if st.button("🔊 Speak AI Answer"):
-
-        try:
-            with st.spinner("Generating voice response..."):
-
-                audio = asyncio.run(
-                    generate_voice_response(
-                        st.session_state.latest_answer,
-                        language_code
+                    show_friendly_error(
+                        "We couldn't generate an answer. Please try again."
                     )
+
+            except Exception:
+                logging.exception("Text answer generation failed")
+                show_friendly_error(
+                    "We couldn't generate your answer right now. "
+                    "Please try again in a moment."
                 )
 
-                if audio:
-                    st.session_state.audio_answer = (
-                        audio.getvalue()
+
+# Voice assistant
+with voice_tab:
+    st.subheader("Talk with Nexora AI")
+
+    audio_file = st.audio_input("Record your question")
+
+    if audio_file is not None:
+        if st.button("Process Voice", type="primary"):
+            try:
+                with st.spinner("Understanding your voice..."):
+                    question = transcribe_voice(audio_file)
+
+                if question:
+                    st.write("**Your question:**")
+                    st.write(question)
+
+                    with st.spinner("Generating your answer..."):
+                        answer = get_ai_answer(question)
+
+                    if answer:
+                        st.write("### AI Answer")
+                        st.write(answer)
+                        save_answer(question, answer)
+
+                        st.session_state.voice_answer = answer
+                    else:
+                        show_friendly_error(
+                            "We couldn't generate an answer right now."
+                        )
+                else:
+                    show_friendly_error(
+                        "We couldn't understand your recording. Please try again."
                     )
 
-        except Exception as error:
-            st.error(f"Voice output error: {error}")
+            except Exception:
+                logging.exception("Voice processing failed")
+                show_friendly_error(
+                    "Voice processing is unavailable right now. "
+                    "Please try again."
+                )
 
-    if st.session_state.audio_answer:
+    if st.session_state.get("voice_answer"):
+        if st.button("🔊 Speak Answer"):
+            try:
+                with st.spinner("Preparing voice response..."):
+                    audio = asyncio.run(
+                        generate_voice_response(
+                            st.session_state.voice_answer,
+                            language_code
+                        )
+                    )
 
-        st.audio(
-            st.session_state.audio_answer,
-            format="audio/mp3"
-        )
+                if audio:
+                    st.audio(audio, format="audio/mp3")
+                else:
+                    show_friendly_error(
+                        "Voice output is unavailable right now."
+                    )
+
+            except Exception:
+                logging.exception("Voice output failed")
+                show_friendly_error(
+                    "We couldn't play the voice response. Please try again."
+                )
 
 
-# ---------------------------------
-# CONVERSATION HISTORY
-# ---------------------------------
+# Chat history
+with history_tab:
+    st.subheader("Conversation History")
+
+    if st.session_state.messages:
+        for message in st.session_state.messages:
+            with st.chat_message(message["role"]):
+                st.write(message["content"])
+
+        if st.button("Clear Chat History"):
+            st.session_state.messages = []
+            st.rerun()
+    else:
+        st.info("Your conversation history will appear here.")
+
 
 st.divider()
+st.caption(
+    "Nexora AI | Intelligent Knowledge Retrieval and Multimodal AI Assistant"
+)
 
-st.header("💬 Conversation History")
-
-if st.session_state.voice_history:
-
-    for item in reversed(st.session_state.voice_history):
-
-        with st.expander(item["question"]):
-
-            st.write(item["answer"])
-
-else:
-    st.write("No conversations yet.")
